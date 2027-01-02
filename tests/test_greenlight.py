@@ -7689,6 +7689,96 @@ class SwiftTestFiles(unittest.TestCase):
             [(4, "skipped-test")],
         )
 
+
+class RTestthatFiles(unittest.TestCase):
+    CODE = (
+        'test_that("cart totals", {\n'
+        "  Sys.sleep(1)\n"
+        "  expect_equal(total, 3)\n"
+        "  expect_true(ok)\n"
+        "})\n"
+        'testthat::test_that("skips", {\n'
+        '  skip("flaky")\n'
+        "  testthat::skip_on_cran()\n"
+        "  expect_identical(1L, 1L)\n"
+        "})\n"
+    )
+    EXAMPLES = (
+        '# Sys.sleep(9); skip("no")\n'
+        's <- "Sys.sleep(9); skip_on_ci()"\n'
+        "t <- 'skip_on_os()'\n"
+        'u <- "ok"; skip_on_ci()\n'
+    )
+
+    def test_audit_r_stack_and_line_numbers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            test_dir = root / "tests" / "testthat"
+            test_dir.mkdir(parents=True)
+            (test_dir / "test-cart.R").write_text(self.CODE, encoding="utf-8")
+            (test_dir / "test_utils.r").write_text("skip_if_offline()\n", encoding="utf-8")
+            (root / "R" / "cart.R").parent.mkdir(parents=True)
+            (root / "R" / "cart.R").write_text("Sys.sleep(1)\n", encoding="utf-8")
+            report = audit_tests.audit_tests(root)
+        self.assertEqual(report["files_scanned"], 2)
+        self.assertEqual(report["scanned_by_stack"]["r"], 2)
+        self.assertCountEqual(
+            [(Path(f["file"]).name, f["line"], f["rule"]) for f in report["findings"]],
+            [
+                ("test-cart.R", 2, "fixed-sleep"),
+                ("test-cart.R", 7, "skipped-test"),
+                ("test-cart.R", 8, "skipped-test"),
+                ("test_utils.r", 1, "skipped-test"),
+            ],
+        )
+
+    def test_integrity_counts_definitions_assertions_and_skips(self) -> None:
+        for pattern in ("**/test-*.R", "**/test_*.R", "**/test-*.r", "**/test_*.r"):
+            self.assertIn(pattern, greenlight._SPARSE_CHECKOUT_PATTERNS)
+        self.assertEqual(audit_tests.classify_test_file(Path("test-cart.R")), "r")
+        self.assertEqual(audit_tests.classify_test_file(Path("test_cart.r")), "r")
+        self.assertEqual(guardrail_hook.classify_file("tests/testthat/test-cart.R"), "test")
+        kind, metrics = verify_integrity.measure_text("tests/testthat/test-cart.R", self.CODE)
+        self.assertEqual(kind, "test")
+        counts = tuple(
+            metrics[k] for k in ("tests", "assertions", "strict_assertions", "skips", "only")
+        )
+        self.assertEqual(counts, (2, 3, 2, 2, 0))
+        self.assertIsNone(verify_integrity.measure_text("R/cart.R", self.CODE))
+
+    def test_hook_flags_skips_waits_and_weaker_tests(self) -> None:
+        def edit(new: str, old: str = "") -> str:
+            return guardrail_hook.check_payload({
+                "tool_name": "Edit",
+                "tool_input": {"file_path": "tests/testthat/test-cart.R", "old_string": old, "new_string": new},
+            }) or ""
+
+        for code in (
+            'skip("flaky")',
+            "testthat::skip_on_cran()",
+            "Sys.sleep(1)",
+        ):
+            with self.subTest(code=code):
+                self.assertTrue(edit(code))
+        for ignored in ('# Sys.sleep(1)', 'msg <- "skip_on_ci()"'):
+            with self.subTest(ignored=ignored):
+                self.assertEqual(edit(ignored), "")
+        self.assertIn("deleted tests", edit("", 'test_that("cart", {\n})'))
+        self.assertIn(
+            "weakened assertions",
+            edit("expect_true(ok)", "expect_equal(total, 3)"),
+        )
+
+    def test_ignore_comments_and_strings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test-comments.R"
+            path.write_text(self.EXAMPLES, encoding="utf-8")
+            report = audit_tests.audit_tests(Path(tmp))
+        self.assertCountEqual(
+            [(f["line"], f["rule"]) for f in report["findings"]],
+            [(4, "skipped-test")],
+        )
+
 class JsFocusSkipFalsePositiveTests(unittest.TestCase):
     """`fit(` and `{ only|skip|todo }` only count where they focus or skip a test.
 

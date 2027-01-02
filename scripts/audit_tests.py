@@ -72,6 +72,7 @@ PHP_TEST_RE = re.compile(r"^.+Test\.php$")
 RUBY_TEST_RE = re.compile(r"^(?:.+_(?:spec|test)|test_.+)\.rb$")
 SCALA_TEST_RE = re.compile(r"^.+?(?:Spec|Test|Suite)\.scala$")
 SWIFT_TEST_RE = re.compile(r"^.+?Tests?\.swift$")
+R_TEST_RE = re.compile(r"^test[-_].+\.[Rr]$")
 
 REGISTRY_IDENT_RE = re.compile(
     r"(?:registr(?:y|ies)|tools?|actions?|apps?|tables?|columns?|components?|routes?|endpoints?)",
@@ -292,6 +293,8 @@ def classify_test_file(path: Path, root: Path | None = None) -> str | None:
         return "scala"
     if SWIFT_TEST_RE.match(name):
         return "swift"
+    if R_TEST_RE.match(name):
+        return "r"
     if path.suffix == ".rs" and _rust_integration_file(path, root):
         return "rust"
     return None
@@ -1716,6 +1719,48 @@ def _audit_swift_file(rel_path: str, text: str) -> list[Finding]:
     return findings
 
 
+R_SLEEP_RE = re.compile(r"\bSys\.sleep\s*\(")
+R_SKIP_RE = re.compile(
+    r"(?<![\w.$])(?:testthat::)?(?:"
+    r"skip|skip_if|skip_if_not|skip_if_not_installed|skip_if_offline|skip_if_translated|"
+    r"skip_on_cran|skip_on_ci|skip_on_os|skip_on_bioc|skip_on_covr"
+    r")\s*\("
+)
+
+
+def _r_code(text: str) -> str:
+    """Blank # comments and single/double-quoted R strings while preserving line numbers."""
+    return re.sub(
+        r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|#[^\n]*',
+        lambda m: "" if m.group(0).startswith("#") else re.sub(r"[^\n]", " ", m.group(0)),
+        text,
+    )
+
+
+def _audit_r_file(rel_path: str, text: str) -> list[Finding]:
+    cleaned = _r_code(text)
+    findings: list[Finding] = []
+    rules = (
+        (
+            R_SLEEP_RE, "fixed-sleep", "high",
+            "Fixed `Sys.sleep(...)` call in an R test.",
+            "Wait for a condition or inject a clock/timeout helper instead of `Sys.sleep`.",
+        ),
+        (
+            R_SKIP_RE, "skipped-test", "info",
+            "Skipped R `testthat` test.",
+            "Check why this test is skipped and restore coverage when possible.",
+        ),
+    )
+    for pattern, rule, severity, message, fix in rules:
+        line, offset = 1, 0
+        for match in pattern.finditer(cleaned):
+            line += cleaned.count("\n", offset, match.start())
+            offset = match.start()
+            findings.append(Finding(rule, severity, rel_path, line, message, fix))
+    return findings
+
+
 def _collect_test_files(target: Path, include_files: set[str] | None = None) -> tuple[Path, list[tuple[Path, str]]]:
     if target.is_file():
         root = target.parent.resolve()
@@ -1793,7 +1838,7 @@ def audit_tests(target: Path, *, ignore_rules: set[str] | None = None,
     root, test_files = _collect_test_files(target, include_files)
     vitest_browser_mode = detect_vitest_browser_mode(root)
 
-    scanned_by_stack = {"python": 0, "js_ts": 0, "go": 0, "java": 0, "csharp": 0, "cpp": 0, "rust": 0, "php": 0, "dart": 0, "elixir": 0, "ruby": 0, "scala": 0, "swift": 0}
+    scanned_by_stack = {"python": 0, "js_ts": 0, "go": 0, "java": 0, "csharp": 0, "cpp": 0, "rust": 0, "php": 0, "dart": 0, "elixir": 0, "ruby": 0, "scala": 0, "swift": 0, "r": 0}
     findings: list[Finding] = []
     dom_isolated: list[str] = []
     dom_shared: list[str] = []
@@ -1834,6 +1879,8 @@ def audit_tests(target: Path, *, ignore_rules: set[str] | None = None,
             findings.extend(_audit_scala_file(rel, text))
         elif stack == "swift":
             findings.extend(_audit_swift_file(rel, text))
+        elif stack == "r":
+            findings.extend(_audit_r_file(rel, text))
         elif stack == "ruby":
             findings.extend(_audit_ruby_file(rel, text))
 

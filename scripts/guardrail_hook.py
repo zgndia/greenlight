@@ -79,6 +79,7 @@ PHP_TEST_RE = re.compile(r"^.+Test\.php$")
 RUBY_TEST_RE = re.compile(r"^(?:.+_(?:spec|test)|test_.+)\.rb$")
 SCALA_TEST_RE = re.compile(r"^.+?(?:Spec|Test|Suite)\.scala$")
 SWIFT_TEST_RE = re.compile(r"^.+?Tests?\.swift$")
+R_TEST_RE = re.compile(r"^test[-_].+\.[Rr]$")
 
 RUNNER_CONFIG_RE = re.compile(
     r"^(?:playwright\.config\..+|vitest\.config\..+|jest\.config\..+|pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|nextest\.toml)$",
@@ -135,6 +136,7 @@ def classify_file(file_path: str) -> str | None:
         or RUBY_TEST_RE.match(name)
         or SCALA_TEST_RE.match(name)
         or SWIFT_TEST_RE.match(name)
+        or R_TEST_RE.match(name)
     ):
         return "test"
     if path.suffix == ".rs" and "tests" in path.parts[:-1]:
@@ -313,6 +315,7 @@ ASSERTION_PATTERNS: dict[str, re.Pattern[str]] = {
     "swift": re.compile(
         r"(?:\bXCTAssert\w*\s*\(|\bXCTFail\s*\(|#(?:expect|require)\s*\()",
     ),
+    "r": re.compile(r"(?:testthat::)?\bexpect_[a-z0-9_]+\s*\("),
 }
 
 STRICT_ASSERTION_PATTERNS: dict[str, re.Pattern[str]] = {
@@ -364,6 +367,9 @@ STRICT_ASSERTION_PATTERNS: dict[str, re.Pattern[str]] = {
         r"(?:\bXCTAssert(?:Equal|NotEqual|Identical|NotIdentical|ThrowsError|NoThrow)\s*\("
         r"|#(?:expect|require)\s*\([^\n]*(?:==|!=))",
     ),
+    "r": re.compile(
+        r"(?:testthat::)?\bexpect_(?:equal|identical|error|warning|message|match|length|setequal|mapequal|snapshot\w*)\s*\("
+    ),
 }
 
 TEST_DEF_PATTERNS: dict[str, re.Pattern[str]] = {
@@ -402,6 +408,7 @@ TEST_DEF_PATTERNS: dict[str, re.Pattern[str]] = {
     "swift": re.compile(
         r"(?:^\s*(?:@\w+\s+)*func\s+test\w*\s*\(|^\s*@Test\b)"
     ),
+    "r": re.compile(r"(?:testthat::)?\btest_that\s*\("),
 }
 
 
@@ -431,6 +438,8 @@ def _lang_for_test_file(file_path: str) -> str:
         return "scala"
     if low.endswith(".swift"):
         return "swift"
+    if low.endswith(".r"):
+        return "r"
     return "js"
 
 
@@ -1206,7 +1215,7 @@ def _analyze_file_edits(
     ``full_text`` is the whole file after the edit, when it can be read: it tells a local
     `fit` helper or a `node:test` file from Jasmine/Jest focus.
     """
-    is_hash = file_path.lower().endswith((".py", ".exs", ".rb", ".yml", ".yaml", ".toml", ".ini", ".cfg"))
+    is_hash = file_path.lower().endswith((".py", ".exs", ".rb", ".r", ".yml", ".yaml", ".toml", ".ini", ".cfg"))
     hits: list[str] = []
 
     def add_hit(label: str) -> None:
@@ -1270,6 +1279,9 @@ def _analyze_file_edits(
             exunit = _audit_tests()
             skip_re, sleep_re = exunit.EXUNIT_SKIP_RE, exunit.EXUNIT_SLEEP_RE
             skip_label = "ExUnit skip tag"
+        elif lang == "r":
+            skip_re, sleep_re = audit.R_SKIP_RE, audit.R_SLEEP_RE
+            skip_label = "testthat skip"
         elif c_family is not None:
             if lang == "cpp":
                 skip_re, sleep_re = c_family.CPP_SKIP_RE, c_family.CPP_SLEEP_RE
@@ -1326,7 +1338,10 @@ def _analyze_file_edits(
             elif lang == "elixir":
                 old_s = exunit._elixir_code(old_s)
                 new_s = exunit._elixir_code(new_s)
-            if c_family is not None or lang == "elixir":
+            elif lang == "r":
+                old_s = audit._r_code(old_s)
+                new_s = audit._r_code(new_s)
+            if c_family is not None or lang in {"elixir", "r"}:
                 # Compare whole snippets so wrapped attributes and macros keep their context.
                 if Counter(skip_re.findall(new_s)) - Counter(skip_re.findall(old_s)):
                     add_hit(skip_label)

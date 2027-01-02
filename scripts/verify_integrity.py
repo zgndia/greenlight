@@ -238,6 +238,8 @@ def _count_python_metrics(text: str) -> dict[str, Any]:
 def _count_non_python_test_metrics(lang: str, text: str) -> dict[str, Any]:
     if lang == "elixir":
         cleaned = audit_tests._elixir_code(text)
+    elif lang == "r":
+        cleaned = audit_tests._r_code(text)
     else:
         cleaned = audit_tests._strip_c_style_comments(
             text, blank_strings=lang in {"cs", "cpp", "php", "dart", "rb", "swift"},
@@ -273,6 +275,8 @@ def _count_non_python_test_metrics(lang: str, text: str) -> dict[str, Any]:
         skips = len(audit_tests.SCALA_SKIP_RE.findall(cleaned))
     if lang == "swift":
         skips = len(audit_tests.SWIFT_SKIP_RE.findall(cleaned))
+    if lang == "r":
+        skips = len(audit_tests.R_SKIP_RE.findall(cleaned))
 
     focus_names = audit_tests.js_focus_names(cleaned, precleaned=True) if lang == "js" else frozenset()
 
