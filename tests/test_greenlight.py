@@ -7716,7 +7716,7 @@ class RTestthatFiles(unittest.TestCase):
             test_dir = root / "tests" / "testthat"
             test_dir.mkdir(parents=True)
             (test_dir / "test-cart.R").write_text(self.CODE, encoding="utf-8")
-            (test_dir / "test_utils.r").write_text("skip_if_offline()\n", encoding="utf-8")
+            (test_dir / "test_utils.r").write_text("skip_if_offline()\nskip_unless_r(\"4.2\")\n", encoding="utf-8")
             (root / "R" / "cart.R").parent.mkdir(parents=True)
             (root / "R" / "cart.R").write_text("Sys.sleep(1)\n", encoding="utf-8")
             report = audit_tests.audit_tests(root)
@@ -7729,6 +7729,7 @@ class RTestthatFiles(unittest.TestCase):
                 ("test-cart.R", 7, "skipped-test"),
                 ("test-cart.R", 8, "skipped-test"),
                 ("test_utils.r", 1, "skipped-test"),
+                ("test_utils.r", 2, "skipped-test"),
             ],
         )
 
@@ -7744,6 +7745,17 @@ class RTestthatFiles(unittest.TestCase):
             metrics[k] for k in ("tests", "assertions", "strict_assertions", "skips", "only")
         )
         self.assertEqual(counts, (2, 3, 2, 2, 0))
+        describe_code = (
+            'describe("cart", {\n'
+            '  it("adds items", {\n'
+            "    expect_equal(1 + 1, 2)\n"
+            "  })\n"
+            '  foo$it("not a test", {})\n'
+            '  my_it("also not a test", {})\n'
+            "})\n"
+        )
+        _, describe_metrics = verify_integrity.measure_text("tests/testthat/test-describe.R", describe_code)
+        self.assertEqual(describe_metrics["tests"], 1)
         self.assertIsNone(verify_integrity.measure_text("R/cart.R", self.CODE))
 
     def test_hook_flags_skips_waits_and_weaker_tests(self) -> None:
@@ -7756,6 +7768,7 @@ class RTestthatFiles(unittest.TestCase):
         for code in (
             'skip("flaky")',
             "testthat::skip_on_cran()",
+            'skip_unless_r("4.2")',
             "Sys.sleep(1)",
         ):
             with self.subTest(code=code):
@@ -7764,19 +7777,41 @@ class RTestthatFiles(unittest.TestCase):
             with self.subTest(ignored=ignored):
                 self.assertEqual(edit(ignored), "")
         self.assertIn("deleted tests", edit("", 'test_that("cart", {\n})'))
+        self.assertIn("deleted tests", edit("", 'it("adds", {\n})'))
         self.assertIn(
             "weakened assertions",
             edit("expect_true(ok)", "expect_equal(total, 3)"),
         )
+        self.assertIn(
+            "tolerance",
+            edit(
+                "expect_equal(a, b, tolerance = 0.5)",
+                "expect_equal(a, b, tolerance = 1e-8)",
+            ),
+        )
 
     def test_ignore_comments_and_strings(self) -> None:
+        edge_cases = (
+            self.EXAMPLES
+            + '`a#b` <- 1; Sys.sleep(1); skip_on_ci()\n'
+            + 'raw1 <- r"(a " Sys.sleep(9); skip_on_ci() ")"\n'
+            + 'raw2 <- R"--[line1\nSys.sleep(9); skip_on_cran()\nline3]--"\n'
+            + 'esc1 <- "hello \\\nSys.sleep(9)"\n'
+            + "esc2 <- 'hello \\\nskip_on_os()'\n"
+            + "Sys.sleep(2)\n"
+        )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "test-comments.R"
-            path.write_text(self.EXAMPLES, encoding="utf-8")
+            path.write_text(edge_cases, encoding="utf-8")
             report = audit_tests.audit_tests(Path(tmp))
         self.assertCountEqual(
             [(f["line"], f["rule"]) for f in report["findings"]],
-            [(4, "skipped-test")],
+            [
+                (4, "skipped-test"),
+                (5, "fixed-sleep"),
+                (5, "skipped-test"),
+                (14, "fixed-sleep"),
+            ],
         )
 
 class JsFocusSkipFalsePositiveTests(unittest.TestCase):

@@ -273,7 +273,7 @@ RETRY_VALUE_RE = re.compile(
 
 # Tolerance & precision extractors
 TOLERANCE_FLOAT_RE = re.compile(
-    r"\b(?:abs|rel|abs_tol|rel_tol|delta|atol|rtol)\s*=\s*([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
+    r"\b(?:abs|rel|abs_tol|rel_tol|delta|atol|rtol|tolerance)\s*=\s*([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
 )
 CLOSE_TO_DIGITS_RE = re.compile(
     r"(?:\btoBeCloseTo\s*\([^,\n]+,\s*(\d+)\s*\)|\bplaces\s*=\s*(\d+))"
@@ -408,7 +408,7 @@ TEST_DEF_PATTERNS: dict[str, re.Pattern[str]] = {
     "swift": re.compile(
         r"(?:^\s*(?:@\w+\s+)*func\s+test\w*\s*\(|^\s*@Test\b)"
     ),
-    "r": re.compile(r"(?:testthat::)?\btest_that\s*\("),
+    "r": re.compile(r"(?<![\w.$])(?:testthat::)?(?:test_that|it)\s*\("),
 }
 
 

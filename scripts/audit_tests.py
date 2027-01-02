@@ -1723,18 +1723,69 @@ R_SLEEP_RE = re.compile(r"\bSys\.sleep\s*\(")
 R_SKIP_RE = re.compile(
     r"(?<![\w.$])(?:testthat::)?(?:"
     r"skip|skip_if|skip_if_not|skip_if_not_installed|skip_if_offline|skip_if_translated|"
-    r"skip_on_cran|skip_on_ci|skip_on_os|skip_on_bioc|skip_on_covr"
+    r"skip_on_cran|skip_on_ci|skip_on_os|skip_on_bioc|skip_on_covr|skip_unless_r"
     r")\s*\("
 )
 
 
 def _r_code(text: str) -> str:
-    """Blank # comments and single/double-quoted R strings while preserving line numbers."""
-    return re.sub(
-        r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|#[^\n]*',
-        lambda m: "" if m.group(0).startswith("#") else re.sub(r"[^\n]", " ", m.group(0)),
-        text,
-    )
+    """Blank # comments, backtick names, and R strings (raw and escaped) while preserving line numbers."""
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    closers = {"(": ")", "[": "]", "{": "}"}
+    while i < n:
+        ch = text[i]
+        if ch in "rR" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_.$")):
+            if i + 1 < n and text[i + 1] in ('"', "'"):
+                q = text[i + 1]
+                j = i + 2
+                while j < n and text[j] == "-":
+                    j += 1
+                if j < n and text[j] in closers:
+                    terminator = closers[text[j]] + text[i + 2 : j] + q
+                    end = text.find(terminator, j + 1)
+                    end = n if end == -1 else end + len(terminator)
+                    out.append(re.sub(r"[^\n]", " ", text[i:end]))
+                    i = end
+                    continue
+        if ch == "`":
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == "`":
+                    j += 1
+                    break
+                j += 1
+            end = min(j, n)
+            out.append(re.sub(r"[^\n]", " ", text[i:end]))
+            i = end
+            continue
+        if ch in ('"', "'"):
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == ch:
+                    j += 1
+                    break
+                j += 1
+            end = min(j, n)
+            out.append(re.sub(r"[^\n]", " ", text[i:end]))
+            i = end
+            continue
+        if ch == "#":
+            end = text.find("\n", i)
+            if end == -1:
+                break
+            i = end
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _audit_r_file(rel_path: str, text: str) -> list[Finding]:
